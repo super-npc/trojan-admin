@@ -11,6 +11,24 @@ Go 实现的 trojan-go 用户管理后台（echo v4 + gRPC + SQLite + 单文件�
 
 ## 本地开发（dev）
 
+### 最快预览（无需 trojan-go）
+
+```bash
+cd /Users/npc/git/_my_projects/trojan-admin
+./dev.sh start        # 自动编译、生成 Token、启动 mock gRPC + 管理后台
+./dev.sh seed         # 可选：创建两个示例用户（幂等）
+./dev.sh status       # 查看进程/端口状态
+./dev.sh stop         # 停止全部
+```
+
+- 管理页：`http://127.0.0.1:10011/ui/`，Token 在 `.dev/token`（`start` 时会打印）。
+- 端口刻意与生产默认 10001 错开（本机常被 Docker/OrbStack 占用）；可用 `TROJAN_ADMIN_DEV_LISTEN` / `TROJAN_ADMIN_DEV_MOCK` 覆盖。
+- `dev.sh` 跑的是 `preview` 子命令：**不拉起 trojan-go 子进程**，连内存态 mock gRPC；mock 每 3 秒模拟流量增长，便于观察 meter 累计效果。
+- 运行产物在 `.dev/`（已 gitignore），含 Token 与 SQLite，不会入库。
+- 其他子命令：`./dev.sh restart`、`./dev.sh logs [mock|admin]`。
+
+### 手动开发（连真实 trojan-go）
+
 ```bash
 cd /Users/npc/git/_my_projects/trojan-admin
 
@@ -40,7 +58,8 @@ open http://127.0.0.1:10001/ui/
 - **触发**：push（仅 `**/*.go`、`go.mod`、`go.sum`、`Dockerfile`、workflow 自身变动）、`workflow_dispatch` 手动触发，或 `repository_dispatch`（`deploy` / `deploy-golang` / `deploy-trojan-admin`）。
 - **门禁**：`gofmt -l` → `go vet ./...` → `go test ./... -count=1`，任一失败不推镜像。
 - **产物**：`docker.io/supernpc/trojan-go-admin:latest` + `docker.io/supernpc/trojan-go-admin:sha-<commit>`（后者用于回滚）。
-- **平台**：仅 `linux/amd64`，`--provenance=false --sbom=false`，避免 `:latest` 指向空 index；推送后会 `docker pull` 自检入口。
+- **平台**：`linux/amd64` + `linux/arm64` 双架构。上游 `p4gefau1t/trojan-go:latest` 自带 arm64 层；Dockerfile 的 builder 用 `--platform=$BUILDPLATFORM` + `GOARCH=${TARGETARCH}` 在原生 amd64 上交叉编译，不需要 QEMU 模拟 builder（workflow 里的 setup-qemu 仅兜底）。
+- `--provenance=false --sbom=false` 保证 `:latest` 是干净的双架构 index；推送后校验 manifest 同时含 amd64/arm64，再 `docker pull` 自检入口。
 - **所需 secrets**（repo 或 org 级）：`DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`、`GIT_TOKEN`；日志上报另需 `OPENOBSERVE_ENDPOINT`、`OPENOBSERVE_USERNAME`、`OPENOBSERVE_KEY`（未配置时上报 job 会失败，但不影响镜像构建）。
 
 ## 生产部署（prod）

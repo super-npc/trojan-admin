@@ -1,5 +1,9 @@
 # ---- build ----
-FROM golang:1.26-alpine AS builder
+# BUILDPLATFORM 由 buildx 注入（如 linux/amd64），让 builder 始终在原生架构运行；
+# TARGETARCH 是目标架构（amd64 / arm64），Go 直接交叉编译，无需 QEMU 模拟 builder。
+# 普通 docker/podman build 未注入这些变量时，下面的默认值保证单架构构建仍可用。
+ARG BUILDPLATFORM=linux/amd64
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
 ARG TARGETARCH=amd64
 WORKDIR /src
 

@@ -19,6 +19,7 @@ import (
 	"github.com/npc/trojan-admin/internal/api"
 	"github.com/npc/trojan-admin/internal/config"
 	"github.com/npc/trojan-admin/internal/meter"
+	"github.com/npc/trojan-admin/internal/mock"
 	"github.com/npc/trojan-admin/internal/reconcile"
 	"github.com/npc/trojan-admin/internal/store"
 	"github.com/npc/trojan-admin/internal/supervisor"
@@ -35,7 +36,12 @@ func main() {
 	var err error
 	switch sub {
 	case "serve":
-		err = serve()
+		err = serveWith(true)
+	case "preview":
+		// 本地预览：不拉起 trojan-go 子进程，连 mock/已有 gRPC 服务即可。
+		err = serveWith(false)
+	case "mock":
+		err = mock.Run(os.Args[2:])
 	case "healthz":
 		err = healthzCmd()
 	case "reconcile-once":
@@ -43,7 +49,7 @@ func main() {
 	case "migrate":
 		err = migrate.Run(os.Args[2:])
 	default:
-		fmt.Fprintln(os.Stderr, "用法: trojan-admin [serve|healthz|reconcile-once|migrate ...]")
+		fmt.Fprintln(os.Stderr, "用法: trojan-admin [serve|preview|mock [-addr addr]|healthz|reconcile-once|migrate ...]")
 		os.Exit(2)
 	}
 	if err != nil {
@@ -51,7 +57,7 @@ func main() {
 	}
 }
 
-func serve() error {
+func serveWith(withSupervisor bool) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -68,11 +74,16 @@ func serve() error {
 	}
 	defer client.Close()
 
-	sup := supervisor.New(cfg.TrojanGoBin, cfg.TrojanGoCfg)
-	if err = sup.Start(); err != nil {
-		return err
+	var sup *supervisor.Supervisor
+	if withSupervisor {
+		sup = supervisor.New(cfg.TrojanGoBin, cfg.TrojanGoCfg)
+		if err = sup.Start(); err != nil {
+			return err
+		}
+		defer sup.Stop()
+	} else {
+		log.Printf("[preview] 跳过 trojan-go 子进程托管，使用已有 gRPC 服务: %s", cfg.TrojanAPI)
 	}
-	defer sup.Stop()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -94,22 +105,24 @@ func serve() error {
 			}
 		}
 	}()
-	// trojan-go 每次重启后立刻对账
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-sup.Restarts():
-				// 等 gRPC 端口重新可用
-				if waitAPI(ctx, client) == nil {
-					if _, err := rec.Run(ctx); err != nil {
-						log.Printf("[reconcile] 重启后对账失败: %v", err)
+	// trojan-go 每次重启后立刻对账（preview 模式没有子进程，不需要）
+	if sup != nil {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-sup.Restarts():
+					// 等 gRPC 端口重新可用
+					if waitAPI(ctx, client) == nil {
+						if _, err := rec.Run(ctx); err != nil {
+							log.Printf("[reconcile] 重启后对账失败: %v", err)
+						}
 					}
 				}
 			}
-		}
-	}()
+		}()
+	}
 
 	if err = waitAPI(ctx, client); err != nil {
 		return err
@@ -141,8 +154,10 @@ func serve() error {
 	if e := srv.Shutdown(shutdownCtx); e != nil {
 		log.Printf("[serve] HTTP 关闭异常: %v", e)
 	}
-	if e := sup.Stop(); e != nil {
-		log.Printf("[serve] trojan-go 关闭异常: %v", e)
+	if sup != nil {
+		if e := sup.Stop(); e != nil {
+			log.Printf("[serve] trojan-go 关闭异常: %v", e)
+		}
 	}
 	return err
 }
