@@ -3,7 +3,7 @@ name: 发布 trojan-admin 镜像（DockerHub）
 # 参考：bronya-cloud/.github/workflows/deploy-golang.yml
 #
 # 触发：
-#   push                —— paths 过滤：仅 Go 源码 / go.mod / go.sum / Dockerfile / 本文件变动才跑
+#   push                —— paths 过滤：Go 源码 / HTML 页面(embed) / go.mod / go.sum / Dockerfile / 本文件变动才跑
 #   repository_dispatch —— type=deploy / deploy-golang / deploy-trojan-admin
 #   workflow_dispatch   —— 手动强制触发（忽略 paths 过滤）
 #
@@ -31,6 +31,7 @@ on:
   push:
     paths:
       - '**/*.go'
+      - '**/*.html'          # admin.html 通过 go:embed 编进二进制，改动必须触发重新构建
       - 'go.mod'
       - 'go.sum'
       - 'Dockerfile'

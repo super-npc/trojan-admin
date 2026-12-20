@@ -55,7 +55,7 @@ open http://127.0.0.1:10001/ui/
 
 `.github/workflows/deploy-golang.yml` 负责构建并推送镜像到 DockerHub（参考 `bronya-cloud/.github/workflows/deploy-golang.yml`）。
 
-- **触发**：push（仅 `**/*.go`、`go.mod`、`go.sum`、`Dockerfile`、workflow 自身变动）、`workflow_dispatch` 手动触发，或 `repository_dispatch`（`deploy` / `deploy-golang` / `deploy-trojan-admin`）。
+- **触发**：push（`**/*.go`、`**/*.html`（admin.html 经 go:embed 编进二进制，必须触发）、`go.mod`、`go.sum`、`Dockerfile`、workflow 自身变动）、`workflow_dispatch` 手动触发，或 `repository_dispatch`（`deploy` / `deploy-golang` / `deploy-trojan-admin`）。
 - **门禁**：`gofmt -l` → `go vet ./...` → `go test ./... -count=1`，任一失败不推镜像。
 - **产物**：`docker.io/supernpc/trojan-go-admin:latest` + `docker.io/supernpc/trojan-go-admin:sha-<commit>`（后者用于回滚）。
 - **平台**：`linux/amd64` + `linux/arm64` 双架构。上游 `p4gefau1t/trojan-go:latest` 自带 arm64 层；Dockerfile 的 builder 用 `--platform=$BUILDPLATFORM` + `GOARCH=${TARGETARCH}` 在原生 amd64 上交叉编译，不需要 QEMU 模拟 builder（workflow 里的 setup-qemu 仅兜底）。
