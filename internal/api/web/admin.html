@@ -45,11 +45,10 @@
 <body>
 <header>
   <h1>Trojan 管理</h1>
-  <input id="token" type="password" placeholder="输入管理 Token" style="width:190px">
-  <button id="saveToken" class="primary">保存 Token</button>
   <button id="refresh">刷新</button>
   <button id="add" class="primary">新增用户</button>
   <button id="reconcile">对账</button>
+  <button id="logout">退出</button>
 </header>
 <main>
   <div class="cards">
@@ -61,7 +60,7 @@
   <div class="hint" style="margin-bottom:8px">流量为服务端 60s 轮询累计值，单位以字节为准，页面按 KB/MB/GB 展示。</div>
   <table>
     <thead><tr><th>用户名</th><th>状态</th><th>在线 IP</th><th>实时速度 ↑/↓</th><th>周期流量</th><th>累计流量</th><th>限速 ↑/↓</th><th>操作</th></tr></thead>
-    <tbody id="rows"><tr><td colspan="8" class="hint">请输入 Token 后加载</td></tr></tbody>
+    <tbody id="rows"><tr><td colspan="8" class="hint">请先输入管理 Token 登录</td></tr></tbody>
   </table>
 </main>
 <div class="toast" id="toast"></div>
@@ -104,7 +103,11 @@
     var res = await fetch(path, opts);
     var data = null;
     try { data = await res.json(); } catch(e){}
-    if(res.status === 401){ token=''; sessionStorage.removeItem('trojan_token'); $('token').value=''; throw new Error('Token 无效或已过期'); }
+    if(res.status === 401){
+      token=''; sessionStorage.removeItem('trojan_token');
+      if(!$('loginToken')) showLogin('Token 无效或已过期，请重新输入');
+      throw new Error('Token 无效或已过期');
+    }
     if(!res.ok) throw new Error((data && (data.message||data.code)) || ('HTTP '+res.status));
     return data;
   }
@@ -121,6 +124,31 @@
       var btn=$('mOk'); btn.disabled=true;
       try { await onOk(); } catch(e){ toast(e.message, true); btn.disabled=false; }
     };
+  }
+
+  // 登录弹窗：无 Token 时自动弹出，不可取消（取消=退出页面无意义），只保留"登录"。
+  function showLogin(msg){
+    modalOpen = true;
+    var root=$('modalRoot');
+    root.innerHTML = '<div class="mask"><div class="dialog"><h2>管理 Token</h2>'+
+      '<p class="hint">请输入服务器上的管理 Token，仅保存在当前标签页（sessionStorage），关闭标签页即失效。</p>'+
+      (msg ? '<p class="hint" style="color:var(--danger)">'+esc(msg)+'</p>' : '')+
+      '<div class="field"><label>Token</label><input id="loginToken" type="password" placeholder="粘贴 admin.token 内容" autocomplete="off"></div>'+
+      '<div class="foot"><button id="loginOk" class="primary">登录</button></div></div></div>';
+    var submit = async function(){
+      var t = $('loginToken').value.trim();
+      if(!t){ toast('Token 不能为空', true); return; }
+      var btn = $('loginOk'); btn.disabled = true;
+      token = t;
+      sessionStorage.setItem('trojan_token', token);
+      closeModal();
+      try { await cacheUsers(); await load(); }
+      catch(e){ toast(e.message, true); }
+      finally { btn.disabled = false; }
+    };
+    $('loginOk').onclick = submit;
+    $('loginToken').onkeydown = function(e){ if(e.key === 'Enter') submit(); };
+    setTimeout(function(){ if($('loginToken')) $('loginToken').focus(); }, 0);
   }
 
   function limitField(name, label, val){
@@ -141,7 +169,7 @@
   }
 
   async function load(){
-    if(!token){ toast('请先输入 Token', true); return; }
+    if(!token){ showLogin(); return; }
     try{
       var [list, stats] = await Promise.all([api('/api/v1/users'), api('/api/v1/stats')]);
       var rows='';
@@ -259,12 +287,13 @@
     }catch(e){ toast(e.message, true); }
   }
 
-  $('saveToken').onclick=function(){
-    token=$('token').value.trim();
-    if(!token){ toast('Token 不能为空', true); return; }
-    sessionStorage.setItem('trojan_token',token); toast('Token 已保存到当前标签页'); load();
+  $('logout').onclick=function(){
+    token=''; sessionStorage.removeItem('trojan_token');
+    $('rows').innerHTML='<tr><td colspan="8" class="hint">已退出，请重新登录</td></tr>';
+    $('statUsers').textContent='-'; $('statOnline').textContent='-'; $('statTraffic').textContent='-'; $('statTime').textContent='-';
+    showLogin('已退出登录');
   };
-  $('refresh').onclick=function(){ cacheUsers().then(load); };
+  $('refresh').onclick=function(){ if(!token){ showLogin(); return; } cacheUsers().then(load); };
   $('add').onclick=showAdd;
   $('reconcile').onclick=async function(){
     try{ var r=await api('/api/v1/reconcile',{method:'POST'});
@@ -287,7 +316,7 @@
     else if(act==='config') showConfig(id);
   };
 
-  if(token){ $('token').value=token; cacheUsers().then(load); }
+  if(token){ cacheUsers().then(load); } else { showLogin(); }
   setInterval(function(){ if(token && !modalOpen) cacheUsers().then(load); }, 10000);
 })();
 </script>

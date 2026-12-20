@@ -21,7 +21,7 @@ cd /Users/npc/git/_my_projects/trojan-admin
 ./dev.sh stop         # 停止全部
 ```
 
-- 管理页：`http://127.0.0.1:10011/ui/`，Token 在 `.dev/token`（`start` 时会打印）。
+- 管理页：`http://127.0.0.1:10011/ui/`，Token 在 `.dev/token`（`start` 时会打印）。打开页面会**自动弹出登录框**，粘贴该 Token 登录；右上角「退出」清除 Token 并重新弹窗；Token 只存 sessionStorage，关标签页即失效。
 - 端口刻意与生产默认 10001 错开（本机常被 Docker/OrbStack 占用）；可用 `TROJAN_ADMIN_DEV_LISTEN` / `TROJAN_ADMIN_DEV_MOCK` 覆盖。
 - `dev.sh` 跑的是 `preview` 子命令：**不拉起 trojan-go 子进程**，连内存态 mock gRPC；mock 每 3 秒模拟流量增长，便于观察 meter 累计效果。
 - 运行产物在 `.dev/`（已 gitignore），含 Token 与 SQLite，不会入库。
@@ -89,14 +89,14 @@ TROJAN_ADMIN_IMAGE=trojan-go-admin:latest sudo bash /Users/npc/git/npc_docker/st
 
 1. `api.api_addr` 必须是 `127.0.0.1`（历史默认 `0.0.0.0` 属于高危暴露，当前配置已收敛）
 2. Token 用文件挂载，权限 0600；不要写进镜像或 compose 文件
-3. 管理页默认只听 `127.0.0.1:10001`；远程访问走 SSH 隧道或 nginx 8443 + TLS
+3. 管理页默认只听 `127.0.0.1:10001`（安全）；若按当前部署改为 `0.0.0.0:10001` 以远程直连，**必须在防火墙/安全组只放行你的 IP**，否则 Bearer Token 接口对公网裸奔；更稳妥的做法是保持 loopback + SSH 隧道/nginx 8443 + TLS
 4. 上游镜像 `p4gefau1t/trojan-go:latest` 上线前改 digest 固定，避免 API 行为漂移
 
 ## 环境变量
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `TROJAN_ADMIN_LISTEN` | `127.0.0.1:10001` | 管理 API/页面监听地址 |
+| `TROJAN_ADMIN_LISTEN` | `127.0.0.1:10001` | 管理 API/页面监听地址；当前部署脚本/compose 显式设为 `0.0.0.0:10001` 以支持远程直连 |
 | `TROJAN_ADMIN_TOKEN_FILE` | 空 | Token 文件，必填（或用 `TROJAN_ADMIN_TOKEN`） |
 | `TROJAN_ADMIN_MASTER_KEY_FILE` | 空 | 32 字节 hex 主密钥；不配则不存明文、禁用客户端配置导出 |
 | `TROJAN_ADMIN_DB` | `/data/trojan-admin.db` | SQLite 路径 |
