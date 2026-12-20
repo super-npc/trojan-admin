@@ -25,7 +25,6 @@ type Config struct {
 	APITLSName   string // 可选：TLS ServerName 覆盖
 	PollInterval time.Duration
 	ReconcileInt time.Duration
-	OrphanAllow  map[string]bool // 对账时允许保留的幽灵 hash
 }
 
 // Load 读取环境变量并校验必填项。
@@ -39,7 +38,6 @@ func Load() (*Config, error) {
 		ServerAddr:  os.Getenv("TROJAN_ADMIN_SERVER_ADDR"),
 		APITLSCert:  os.Getenv("TROJAN_ADMIN_API_TLS_CERT"),
 		APITLSName:  os.Getenv("TROJAN_ADMIN_API_TLS_NAME"),
-		OrphanAllow: map[string]bool{},
 	}
 
 	var err error
@@ -54,11 +52,6 @@ func Load() (*Config, error) {
 	}
 	if c.ReconcileInt, err = duration("TROJAN_ADMIN_RECONCILE_INTERVAL", 5*time.Minute); err != nil {
 		return nil, err
-	}
-	for _, h := range strings.Split(os.Getenv("TROJAN_ADMIN_ORPHAN_ALLOWLIST"), ",") {
-		if h = strings.TrimSpace(h); h != "" {
-			c.OrphanAllow[strings.ToLower(h)] = true
-		}
 	}
 	return c, nil
 }

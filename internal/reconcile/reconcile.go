@@ -21,14 +21,13 @@ type Result struct {
 
 // Service 对账服务。
 type Service struct {
-	store     *store.Store
-	client    *trojan.Client
-	allowlist map[string]bool
+	store  *store.Store
+	client *trojan.Client
 }
 
 // New 创建对账服务。
-func New(s *store.Store, c *trojan.Client, allowlist map[string]bool) *Service {
-	return &Service{store: s, client: c, allowlist: allowlist}
+func New(s *store.Store, c *trojan.Client) *Service {
+	return &Service{store: s, client: c}
 }
 
 // Run 执行一次全量对账。
@@ -72,14 +71,9 @@ func (r *Service) Run(ctx context.Context) (Result, error) {
 		result.Added++
 	}
 
-	// remote - desired：清理幽灵账号（切流期的静态密码可用 allowlist 过渡）
+	// remote - desired：清理幽灵账号（DB 中不存在、但 trojan-go 内存里还残留的用户）
 	for hash := range remoteByHash {
 		if _, ok := desired[hash]; ok {
-			continue
-		}
-		if r.allowlist[hash] {
-			result.Skipped++
-			log.Printf("[reconcile] 跳过 allowlist 中的幽灵用户 %s", hash[:minLen(hash, 12)])
 			continue
 		}
 		if err = r.client.Set(ctx, hash, pb.SetUsersRequest_Delete, 0, 0, 0); err != nil {
@@ -103,11 +97,4 @@ func (r *Service) Run(ctx context.Context) (Result, error) {
 	log.Printf("[reconcile] 完成: added=%d deleted=%d modified=%d skipped=%d",
 		result.Added, result.Deleted, result.Modified, result.Skipped)
 	return result, nil
-}
-
-func minLen(s string, n int) int {
-	if len(s) < n {
-		return len(s)
-	}
-	return n
 }

@@ -103,9 +103,28 @@ func (s *Server) bearer() echo.MiddlewareFunc {
 type StatusView struct {
 	Synced        bool   `json:"synced"`
 	SyncState     string `json:"syncState"`
+	Online        bool   `json:"online"`
 	IPCurrent     int32  `json:"ipCurrent"`
 	UploadSpeed   uint64 `json:"uploadSpeed"`
 	DownloadSpeed uint64 `json:"downloadSpeed"`
+}
+
+// isOnline 判断用户当前是否在线。
+// trojan-go 的 IpCurrent 仅在 ip_limit>0 时才计数（见 statistic/memory.AddIP），
+// ip_limit=0 恒为 0，不能作为唯一依据。speed 由 trojan-go 每秒更新，
+// 有实时流量即视为在线；两者取或，兼容"不限连接数但有流量"的用户。
+func isOnline(st *pb.UserStatus) bool {
+	if st == nil {
+		return false
+	}
+	if st.IpCurrent > 0 {
+		return true
+	}
+	if st.SpeedCurrent != nil &&
+		(st.SpeedCurrent.UploadSpeed > 0 || st.SpeedCurrent.DownloadSpeed > 0) {
+		return true
+	}
+	return false
 }
 
 type TrafficView struct {
@@ -146,6 +165,7 @@ func toView(u *store.User, st *pb.UserStatus) UserView {
 		},
 	}
 	if st != nil {
+		v.Status.Online = isOnline(st)
 		v.Status.IPCurrent = st.IpCurrent
 		if st.SpeedCurrent != nil {
 			v.Status.UploadSpeed = st.SpeedCurrent.UploadSpeed
@@ -491,7 +511,7 @@ func (s *Server) stats(c echo.Context) error {
 	var cycle int64
 	for _, u := range users {
 		cycle += u.CycleUpload + u.CycleDownload
-		if st := live[u.PasswordSHA224]; st != nil && st.IpCurrent > 0 {
+		if isOnline(live[u.PasswordSHA224]) {
 			online++
 		}
 	}

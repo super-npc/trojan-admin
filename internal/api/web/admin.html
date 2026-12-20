@@ -59,7 +59,7 @@
   </div>
   <div class="hint" style="margin-bottom:8px">流量为服务端 60s 轮询累计值，单位以字节为准，页面按 KB/MB/GB 展示。</div>
   <table>
-    <thead><tr><th>用户名</th><th>状态</th><th>在线 IP</th><th>实时速度 ↑/↓</th><th>周期流量</th><th>累计流量</th><th>限速 ↑/↓</th><th>操作</th></tr></thead>
+    <thead><tr><th>用户名</th><th>状态</th><th>在线 / 连接限制</th><th>实时速度 ↑/↓</th><th>周期流量</th><th>累计流量</th><th>限速 ↑/↓</th><th>操作</th></tr></thead>
     <tbody id="rows"><tr><td colspan="8" class="hint">请先输入管理 Token 登录</td></tr></tbody>
   </table>
 </main>
@@ -163,9 +163,18 @@
 
   function statusCell(u){
     var s=u.status||{};
-    if(s.syncState==='ERROR') return '<span class="tag err">同步异常</span>';
-    if(!u.enable) return '<span class="tag off">已禁用</span>';
-    return s.synced ? '<span class="tag ok">已同步</span>' : '<span class="tag off">未同步</span>';
+    var base;
+    if(s.syncState==='ERROR') base='<span class="tag err">同步异常</span>';
+    else if(!u.enable) base='<span class="tag off">已禁用</span>';
+    else base = s.synced ? '<span class="tag ok">已同步</span>' : '<span class="tag off">未同步</span>';
+    // 在线由服务端按实时流量判断（ip_limit=0 时 trojan-go 不统计 IP，不能只看 ipCurrent）
+    if(s.online && u.enable) base += ' <span class="tag ok">在线</span>';
+    return base;
+  }
+  function ipCell(u){
+    var s=u.status||{}, lim=u.ipLimit||0;
+    if(lim<=0) return s.online ? '<span class="tag ok">在线</span> <span class="hint">不限</span>' : '<span class="hint">不限</span>';
+    return esc(s.ipCurrent||0)+' / '+lim;
   }
 
   async function load(){
@@ -176,7 +185,7 @@
       (list.users||[]).forEach(function(u){
         var t=u.traffic||{}, st=u.status||{};
         rows += '<tr><td>'+esc(u.userName)+'</td><td>'+statusCell(u)+'</td>'+
-          '<td>'+esc(st.ipCurrent||0)+' / '+(u.ipLimit||0)+'</td>'+
+          '<td>'+ipCell(u)+'</td>'+
           '<td>'+fmtSpeed(st.uploadSpeed)+' / '+fmtSpeed(st.downloadSpeed)+'</td>'+
           '<td>'+fmtBytes(t.cycleUpload+t.cycleDownload)+'</td>'+
           '<td>'+fmtBytes(t.totalUpload+t.totalDownload)+'</td>'+

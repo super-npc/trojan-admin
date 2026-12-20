@@ -88,7 +88,7 @@ func serveWith(withSupervisor bool) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	rec := reconcile.New(st, client, cfg.OrphanAllow)
+	rec := reconcile.New(st, client)
 	m := meter.New(st, client, cfg.PollInterval)
 	go m.Run(ctx)
 	go func() {
@@ -247,7 +247,7 @@ func reconcileOnce() error {
 		return err
 	}
 	defer client.Close()
-	r, err := reconcile.New(st, client, cfg.OrphanAllow).Run(context.Background())
+	r, err := reconcile.New(st, client).Run(context.Background())
 	if err != nil {
 		return err
 	}

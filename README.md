@@ -107,7 +107,6 @@ TROJAN_ADMIN_IMAGE=trojan-go-admin:latest sudo bash /Users/npc/git/npc_docker/st
 | `TROJAN_ADMIN_API_TLS_CERT` | 空 | 可选：连接 trojan-go API 的 CA 证书 |
 | `TROJAN_ADMIN_POLL_INTERVAL` | `60s` | 流量轮询间隔 |
 | `TROJAN_ADMIN_RECONCILE_INTERVAL` | `5m` | 定时对账间隔 |
-| `TROJAN_ADMIN_ORPHAN_ALLOWLIST` | 空 | 逗号分隔的 hash，切流期允许保留的幽灵账号 |
 
 ## API 速查
 
