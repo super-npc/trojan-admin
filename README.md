@@ -33,28 +33,45 @@ open http://127.0.0.1:10001/ui/
 
 > dev 也可以用 `TROJAN_ADMIN_TOKEN=<hex>` 直接注入，但**生产禁止**：进程列表/环境变量可能泄露。
 
+## 构建流水线（CI/CD）
+
+`.github/workflows/deploy-golang.yml` 负责构建并推送镜像到 DockerHub（参考 `bronya-cloud/.github/workflows/deploy-golang.yml`）。
+
+- **触发**：push（仅 `**/*.go`、`go.mod`、`go.sum`、`Dockerfile`、workflow 自身变动）、`workflow_dispatch` 手动触发，或 `repository_dispatch`（`deploy` / `deploy-golang` / `deploy-trojan-admin`）。
+- **门禁**：`gofmt -l` → `go vet ./...` → `go test ./... -count=1`，任一失败不推镜像。
+- **产物**：`docker.io/supernpc/trojan-go-admin:latest` + `docker.io/supernpc/trojan-go-admin:sha-<commit>`（后者用于回滚）。
+- **平台**：仅 `linux/amd64`，`--provenance=false --sbom=false`，避免 `:latest` 指向空 index；推送后会 `docker pull` 自检入口。
+- **所需 secrets**（repo 或 org 级）：`DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`、`GIT_TOKEN`；日志上报另需 `OPENOBSERVE_ENDPOINT`、`OPENOBSERVE_USERNAME`、`OPENOBSERVE_KEY`（未配置时上报 job 会失败，但不影响镜像构建）。
+
 ## 生产部署（prod）
 
 ```bash
-# 1. 构建镜像
-podman build -t trojan-go-admin:latest .
+# 1. 拉取 CI 镜像（默认镜像名已写在 03-trojan.sh 中；本地构建见下方备选）
+podman pull docker.io/supernpc/trojan-go-admin:latest
 
 # 2. 在 config 目录生成凭证
 sudo bash /Users/npc/git/npc_docker/start-up/shell/03-trojan.sh  # 脚本会自动生成 admin.token
 
-# 3. 切流：设置镜像名并重启
-TROJAN_ADMIN_IMAGE=trojan-go-admin:latest sudo bash /Users/npc/git/npc_docker/start-up/shell/start-all.sh
+# 3. 切流并重启（如需回滚，把镜像 tag 换成对应的 sha-<commit>）
+sudo bash /Users/npc/git/npc_docker/start-up/shell/start-all.sh
 
 # 4. 验证
 podman exec trojan /usr/local/bin/trojan-admin healthz
 ```
 
+本地构建镜像时跳过第 1 步，并在第 3 步显式覆盖：
+
+```bash
+podman build -t trojan-go-admin:latest .
+TROJAN_ADMIN_IMAGE=trojan-go-admin:latest sudo bash /Users/npc/git/npc_docker/start-up/shell/start-all.sh
+```
+
 生产必须项：
 
-1. `api.api_addr` 必须是 `127.0.0.1`（当前配置默认是 `0.0.0.0`，属于高危暴露）
+1. `api.api_addr` 必须是 `127.0.0.1`（历史默认 `0.0.0.0` 属于高危暴露，当前配置已收敛）
 2. Token 用文件挂载，权限 0600；不要写进镜像或 compose 文件
 3. 管理页默认只听 `127.0.0.1:10001`；远程访问走 SSH 隧道或 nginx 8443 + TLS
-4. 上游镜像 `latest` 上线前改 digest 固定，避免 API 行为漂移
+4. 上游镜像 `p4gefau1t/trojan-go:latest` 上线前改 digest 固定，避免 API 行为漂移
 
 ## 环境变量
 

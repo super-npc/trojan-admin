@@ -31,15 +31,15 @@ type Config struct {
 // Load 读取环境变量并校验必填项。
 func Load() (*Config, error) {
 	c := &Config{
-		Listen:       env("TROJAN_ADMIN_LISTEN", "127.0.0.1:10001"),
-		DBPath:       env("TROJAN_ADMIN_DB", "/data/trojan-admin.db"),
-		TrojanGoBin:  env("TROJAN_GO_BIN", "/usr/local/bin/trojan-go"),
-		TrojanGoCfg:  env("TROJAN_GO_CONFIG", "/etc/trojan-go/config.json"),
-		TrojanAPI:    env("TROJAN_GO_API_ADDR", "127.0.0.1:10000"),
-		ServerAddr:   os.Getenv("TROJAN_ADMIN_SERVER_ADDR"),
-		APITLSCert:   os.Getenv("TROJAN_ADMIN_API_TLS_CERT"),
-		APITLSName:   os.Getenv("TROJAN_ADMIN_API_TLS_NAME"),
-		OrphanAllow:  map[string]bool{},
+		Listen:      env("TROJAN_ADMIN_LISTEN", "127.0.0.1:10001"),
+		DBPath:      env("TROJAN_ADMIN_DB", "/data/trojan-admin.db"),
+		TrojanGoBin: env("TROJAN_GO_BIN", "/usr/local/bin/trojan-go"),
+		TrojanGoCfg: env("TROJAN_GO_CONFIG", "/etc/trojan-go/config.json"),
+		TrojanAPI:   env("TROJAN_GO_API_ADDR", "127.0.0.1:10000"),
+		ServerAddr:  os.Getenv("TROJAN_ADMIN_SERVER_ADDR"),
+		APITLSCert:  os.Getenv("TROJAN_ADMIN_API_TLS_CERT"),
+		APITLSName:  os.Getenv("TROJAN_ADMIN_API_TLS_NAME"),
+		OrphanAllow: map[string]bool{},
 	}
 
 	var err error

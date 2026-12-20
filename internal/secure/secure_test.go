@@ -8,8 +8,8 @@ import (
 
 func TestSHA224Vectors(t *testing.T) {
 	cases := map[string]string{
-		"password":     "d63dc919e201d7bc4c825630d2cf25fdc93d4b2f0d46706d29038d01",
-		"huawei12138":  "dd2a603d0781df58783ab3eb4fb24a298642ee6249353f2b2b48cace",
+		"password":      "d63dc919e201d7bc4c825630d2cf25fdc93d4b2f0d46706d29038d01",
+		"huawei12138":   "dd2a603d0781df58783ab3eb4fb24a298642ee6249353f2b2b48cace",
 		"temp276123456": "", // 由运行期打印，避免手抄错误；下面用标准库交叉验证
 	}
 	for in, want := range cases {

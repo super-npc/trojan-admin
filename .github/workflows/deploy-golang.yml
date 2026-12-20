@@ -1,0 +1,128 @@
+name: 发布 trojan-admin 镜像（DockerHub）
+
+# 参考：bronya-cloud/.github/workflows/deploy-golang.yml
+#
+# 触发：
+#   push                —— paths 过滤：仅 Go 源码 / go.mod / go.sum / Dockerfile / 本文件变动才跑
+#   repository_dispatch —— type=deploy / deploy-golang / deploy-trojan-admin
+#   workflow_dispatch   —— 手动强制触发（忽略 paths 过滤）
+#
+# 与参考流水线的差异（本仓库是独立仓库，不是 bronya-cloud/golang/<module>）：
+#   1. 构建上下文是仓库根目录，Dockerfile 在根目录；不需要 matrix / module 变量。
+#   2. 镜像名固定为 supernpc/trojan-go-admin，与 03-trojan.sh 的 TROJAN_ADMIN_IMAGE 默认值一致。
+#   3. 基础镜像 FROM p4gefau1t/trojan-go:latest 由 Dockerfile 继承，buildx 原生支持多 FROM。
+#
+# 产物：docker.io/supernpc/trojan-go-admin:latest
+#       同时推 sha-<commit> 标签，便于线上回滚（latest 与 sha 指向同一 amd64 清单）。
+#
+# ⚠️ 平台策略：仅 linux/amd64（目标服务器为 x86_64）。Dockerfile 已用
+#   --platform=$BUILDPLATFORM + ARG TARGETARCH 交叉编译，将来需要 arm64 时只需
+#   在 buildx 命令加 ,linux/arm64，不需要 QEMU。
+#
+# ⚠️ --provenance=false --sbom=false：避免 :latest 指向空 index（单架构推送时
+#   buildx 默认会附加 attestation，导致 docker pull :latest 拿到不可运行的索引）。
+
+on:
+  repository_dispatch:
+    types: [deploy, deploy-golang, deploy-trojan-admin]
+  push:
+    paths:
+      - '**/*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Dockerfile'
+      - '.github/workflows/deploy-golang.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: 构建并推送 trojan-go-admin 镜像
+    runs-on: ubuntu-latest
+
+    # 国内不一定可达 proxy.golang.org；整个 job 统一走 goproxy.cn（与开发者本机一致）
+    env:
+      GOPROXY: https://goproxy.cn,direct
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      # ===== 质量门禁：gofmt / go vet / 单元测试 =====
+      # 测试是零外部依赖的（httptest + 假 gRPC 服务），几秒即可跑完，
+      # 放在推镜像之前，避免把明显问题发布到 DockerHub。
+      # go-version-file 直接读 go.mod 的 go 指令，改版本不用同步改这里。
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: 静态检查（gofmt / go vet）
+        run: |
+          # gofmt -l 输出非空 = 有文件没格式化 → 阻止构建
+          UNFORMATTED=$(gofmt -l .)
+          if [ -n "${UNFORMATTED}" ]; then
+            echo "::error::以下文件未格式化（本机执行 gofmt -w . 后提交）："
+            echo "${UNFORMATTED}"
+            exit 1
+          fi
+          go vet ./...
+
+      - name: 单元测试
+        run: go test ./... -count=1
+
+      # ===== 构建并推送镜像 =====
+      - name: 登录 DockerHub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # 不使用 QEMU：仅构建 linux/amd64（原生执行）
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: image=moby/buildkit:latest
+
+      - name: 构建并推送镜像
+        run: |
+          docker buildx build \
+            --file ./Dockerfile \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            -t docker.io/supernpc/trojan-go-admin:latest \
+            -t docker.io/supernpc/trojan-go-admin:sha-$(git rev-parse --short HEAD) \
+            --push \
+            .
+
+      # ===== 发布后自检：确认 :latest 可拉取且入口存在 =====
+      # 防止「推成功但 :latest 指向空 index」这类问题流到部署环节。
+      - name: 校验镜像可拉取
+        run: |
+          docker pull docker.io/supernpc/trojan-go-admin:latest
+          docker image inspect docker.io/supernpc/trojan-go-admin:latest \
+            --format '{{.Config.Entrypoint}}' | grep -q trojan-admin
+
+  # ══ GitHub Actions 日志 → 自托管 OpenObserve（公网经隧道暴露）══
+  # secrets（repo 或 org 级）：OPENOBSERVE_ENDPOINT / OPENOBSERVE_USERNAME / OPENOBSERVE_KEY
+  #   endpoint 形如 https://<公网域名>/api/default/gha_logs/_json
+  # https://openobserve.ai/docs/integration/devops/github-actions/
+  send_logs_to_openobserve:
+    name: 上报日志到 OpenObserve
+    runs-on: ubuntu-latest
+    needs: [build]
+    # 主 job 失败时也上报——失败日志才是排障重点
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: super-npc/openobserve_github_action_logs@main
+        with:
+          openobserve_endpoint: ${{ secrets.OPENOBSERVE_ENDPOINT }}
+          openobserve_username: ${{ secrets.OPENOBSERVE_USERNAME }}
+          openobserve_key: ${{ secrets.OPENOBSERVE_KEY }}
+          github_token: ${{ secrets.GIT_TOKEN }}
