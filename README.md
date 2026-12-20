@@ -1,0 +1,118 @@
+# trojan-admin
+
+Go 实现的 trojan-go 用户管理后台（echo v4 + gRPC + SQLite + 单文件页面）。
+
+## 功能
+
+- 通过 trojan-go 官方 gRPC API 增删改查用户、限速/IP 限制、流量清零
+- SQLite 持久化用户台账与累计流量；trojan-go 重启后自动对账，用户不丢
+- 单文件管理页 `/ui/`：查看用户/流量、新增、编辑、禁用、删除、重置流量、轮换密码、客户端配置、手动对账
+- 作为 PID 1 守护 trojan-go 子进程，信号转发 + 退避重启
+
+## 本地开发（dev）
+
+```bash
+cd /Users/npc/git/_my_projects/trojan-admin
+
+# 1. 准备 Token 与主密钥（主密钥可选，不配则不存明文）
+openssl rand -hex 32 > /tmp/trojan.token
+openssl rand -hex 32 > /tmp/trojan.key
+chmod 600 /tmp/trojan.token /tmp/trojan.key
+
+# 2. 启动（需要本机已有 trojan-go 且 api 监听 127.0.0.1:10000）
+export TROJAN_ADMIN_TOKEN_FILE=/tmp/trojan.token
+export TROJAN_ADMIN_MASTER_KEY_FILE=/tmp/trojan.key
+export TROJAN_ADMIN_DB=/tmp/trojan-admin.db
+export TROJAN_GO_BIN=/usr/local/bin/trojan-go
+export TROJAN_GO_CONFIG=/etc/trojan-go/config.json
+go run ./cmd/trojan-admin serve
+
+# 3. 浏览器打开
+open http://127.0.0.1:10001/ui/
+```
+
+> dev 也可以用 `TROJAN_ADMIN_TOKEN=<hex>` 直接注入，但**生产禁止**：进程列表/环境变量可能泄露。
+
+## 生产部署（prod）
+
+```bash
+# 1. 构建镜像
+podman build -t trojan-go-admin:latest .
+
+# 2. 在 config 目录生成凭证
+sudo bash /Users/npc/git/npc_docker/start-up/shell/03-trojan.sh  # 脚本会自动生成 admin.token
+
+# 3. 切流：设置镜像名并重启
+TROJAN_ADMIN_IMAGE=trojan-go-admin:latest sudo bash /Users/npc/git/npc_docker/start-up/shell/start-all.sh
+
+# 4. 验证
+podman exec trojan /usr/local/bin/trojan-admin healthz
+```
+
+生产必须项：
+
+1. `api.api_addr` 必须是 `127.0.0.1`（当前配置默认是 `0.0.0.0`，属于高危暴露）
+2. Token 用文件挂载，权限 0600；不要写进镜像或 compose 文件
+3. 管理页默认只听 `127.0.0.1:10001`；远程访问走 SSH 隧道或 nginx 8443 + TLS
+4. 上游镜像 `latest` 上线前改 digest 固定，避免 API 行为漂移
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `TROJAN_ADMIN_LISTEN` | `127.0.0.1:10001` | 管理 API/页面监听地址 |
+| `TROJAN_ADMIN_TOKEN_FILE` | 空 | Token 文件，必填（或用 `TROJAN_ADMIN_TOKEN`） |
+| `TROJAN_ADMIN_MASTER_KEY_FILE` | 空 | 32 字节 hex 主密钥；不配则不存明文、禁用客户端配置导出 |
+| `TROJAN_ADMIN_DB` | `/data/trojan-admin.db` | SQLite 路径 |
+| `TROJAN_GO_BIN` | `/usr/local/bin/trojan-go` | trojan-go 二进制 |
+| `TROJAN_GO_CONFIG` | `/etc/trojan-go/config.json` | trojan-go 配置 |
+| `TROJAN_GO_API_ADDR` | `127.0.0.1:10000` | trojan-go gRPC 地址 |
+| `TROJAN_ADMIN_SERVER_ADDR` | 空 | 客户端配置里的 `host:port`，如 `hkevoxt.example:443` |
+| `TROJAN_ADMIN_API_TLS_CERT` | 空 | 可选：连接 trojan-go API 的 CA 证书 |
+| `TROJAN_ADMIN_POLL_INTERVAL` | `60s` | 流量轮询间隔 |
+| `TROJAN_ADMIN_RECONCILE_INTERVAL` | `5m` | 定时对账间隔 |
+| `TROJAN_ADMIN_ORPHAN_ALLOWLIST` | 空 | 逗号分隔的 hash，切流期允许保留的幽灵账号 |
+
+## API 速查
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/ui/` | 单文件管理页 |
+| GET | `/healthz` | 健康检查 |
+| GET | `/api/v1/users` | 用户列表（含实时状态） |
+| POST | `/api/v1/users` | 新增（响应一次性返回明文密码） |
+| PATCH | `/api/v1/users/{id}` | 编辑/禁用/启用 |
+| DELETE | `/api/v1/users/{id}` | 删除 |
+| POST | `/api/v1/users/{id}/reset-traffic` | 重置本周期流量 |
+| POST | `/api/v1/users/{id}/rotate-password` | 轮换密码 |
+| GET | `/api/v1/users/{id}/client-config` | 导出客户端配置 |
+| POST | `/api/v1/reconcile` | 手动对账 |
+| GET | `/api/v1/stats` | 汇总 |
+
+## 迁移 Java 数据
+
+```bash
+trojan-admin migrate --from mysql \
+  --dsn 'user:pass@tcp(host:3306)/melody?charset=utf8mb4' \
+  --table trojan_user --db /data/trojan-admin.db --dry-run
+
+trojan-admin migrate --from csv --file users.csv --db /data/trojan-admin.db
+```
+
+CSV 表头需包含：`userName,password,passwordSha224,enable,ipLimit,uploadLimit,downloadLimit`。
+迁移会重新计算 `sha224(password)` 并与原值比对，不一致的行跳过。
+
+## 测试
+
+```bash
+go test ./...
+```
+
+## 常见坑
+
+- **加密方式**：必须用标准 SHA-224 小写 hex，与 Java BouncyCastle / trojan-go 完全一致；不要换成 SHA-256。
+- **限速单位**：API 用字节/秒，`5mb` 要转成 `5242880`；`0` 表示不限。
+- **gRPC 的 TrafficTotal**：只有重置流量时传非 nil，否则 `Modify` 会把用户计数清零。
+- **SpeedLimit 必须非 nil**：trojan-go 的 Add 分支只有在此字段非 nil 时才应用 IP 限制。
+- **内存态用户**：trojan-go 重启后 API 增加的用户会消失，靠本程序启动时/重启后对账恢复。
+- **SQLite 驱动**：必须用 `modernc.org/sqlite`，换回 `mattn/go-sqlite3` 会破坏 `CGO_ENABLED=0` 静态编译。

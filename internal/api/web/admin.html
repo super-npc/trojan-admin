@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trojan 管理</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--line:#e3e6ea;--text:#1f2328;--muted:#6b7280;--brand:#2563eb;--danger:#dc2626;--ok:#16a34a;--warn:#d97706}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+  header{background:var(--card);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  h1{font-size:18px;margin:0 auto 0 0}
+  input,select,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--text)}
+  input:focus,select:focus{outline:2px solid #bfdbfe;border-color:var(--brand)}
+  button{cursor:pointer;background:var(--card)}
+  button.primary{background:var(--brand);color:#fff;border-color:var(--brand)}
+  button.danger{background:var(--danger);color:#fff;border-color:var(--danger)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  main{padding:18px 20px}
+  .cards{display:flex;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 18px;min-width:150px}
+  .card b{display:block;font-size:22px;margin-top:4px}
+  .card span{color:var(--muted);font-size:12px}
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  th,td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{background:#f3f4f6;color:var(--muted);font-weight:600;font-size:12px}
+  tr:last-child td{border-bottom:0}
+  .tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px}
+  .tag.ok{background:#dcfce7;color:var(--ok)}.tag.off{background:#f3f4f6;color:var(--muted)}.tag.err{background:#fee2e2;color:var(--danger)}
+  .ops button{padding:3px 7px;font-size:12px;margin-right:4px}
+  .mask{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:50}
+  .dialog{background:#fff;border-radius:12px;padding:20px;width:min(460px,92vw);box-shadow:0 20px 60px rgba(0,0,0,.2)}
+  .dialog h2{margin:0 0 14px;font-size:17px}
+  .field{margin-bottom:10px}.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
+  .field input,.field select{width:100%}
+  .row{display:flex;gap:10px}.row>div{flex:1}
+  .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+  .toast{position:fixed;right:18px;bottom:18px;z-index:80;display:flex;flex-direction:column;gap:8px}
+  .toast div{background:#111827;color:#fff;padding:10px 14px;border-radius:8px;max-width:420px}
+  .toast div.error{background:var(--danger)}
+  code{background:#f3f4f6;padding:2px 5px;border-radius:4px;word-break:break-all}
+  .hint{color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Trojan 管理</h1>
+  <input id="token" type="password" placeholder="输入管理 Token" style="width:190px">
+  <button id="saveToken" class="primary">保存 Token</button>
+  <button id="refresh">刷新</button>
+  <button id="add" class="primary">新增用户</button>
+  <button id="reconcile">对账</button>
+</header>
+<main>
+  <div class="cards">
+    <div class="card"><span>用户数</span><b id="statUsers">-</b></div>
+    <div class="card"><span>在线用户</span><b id="statOnline">-</b></div>
+    <div class="card"><span>本周期总流量</span><b id="statTraffic">-</b></div>
+    <div class="card"><span>最后更新</span><b id="statTime" style="font-size:15px">-</b></div>
+  </div>
+  <div class="hint" style="margin-bottom:8px">流量为服务端 60s 轮询累计值，单位以字节为准，页面按 KB/MB/GB 展示。</div>
+  <table>
+    <thead><tr><th>用户名</th><th>状态</th><th>在线 IP</th><th>实时速度 ↑/↓</th><th>周期流量</th><th>累计流量</th><th>限速 ↑/↓</th><th>操作</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="8" class="hint">请输入 Token 后加载</td></tr></tbody>
+  </table>
+</main>
+<div class="toast" id="toast"></div>
+<div id="modalRoot"></div>
+
+<script>
+(function(){
+  'use strict';
+  var token = sessionStorage.getItem('trojan_token') || '';
+  var modalOpen = false;
+  var $ = function(id){ return document.getElementById(id); };
+
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+
+  function fmtBytes(n){
+    n = Number(n)||0;
+    if(n < 1024) return n + ' B';
+    var u=['KB','MB','GB','TB'], i=-1, v=n;
+    while(v>=1024 && i<u.length-1){ v/=1024; i++; }
+    return v.toFixed(v>=100?0:1) + ' ' + u[i];
+  }
+  function fmtSpeed(n){ return fmtBytes(n) + '/s'; }
+  function limitText(n){ return n>0 ? fmtBytes(n)+'/s' : '不限'; }
+
+  function toast(msg, isError){
+    var box=$('toast'), el=document.createElement('div');
+    el.textContent=msg; if(isError) el.className='error';
+    box.appendChild(el); setTimeout(function(){ el.remove(); }, 4200);
+  }
+
+  async function api(path, opts){
+    opts = opts || {};
+    opts.headers = opts.headers || {};
+    if(token) opts.headers['Authorization'] = 'Bearer ' + token;
+    if(opts.body && typeof opts.body !== 'string'){
+      opts.headers['Content-Type']='application/json';
+      opts.body = JSON.stringify(opts.body);
+    }
+    var res = await fetch(path, opts);
+    var data = null;
+    try { data = await res.json(); } catch(e){}
+    if(res.status === 401){ token=''; sessionStorage.removeItem('trojan_token'); $('token').value=''; throw new Error('Token 无效或已过期'); }
+    if(!res.ok) throw new Error((data && (data.message||data.code)) || ('HTTP '+res.status));
+    return data;
+  }
+
+  function closeModal(){ $('modalRoot').innerHTML=''; modalOpen=false; }
+
+  function modal(title, body, onOk, okText){
+    modalOpen = true;
+    var root=$('modalRoot');
+    root.innerHTML = '<div class="mask"><div class="dialog"><h2>'+esc(title)+'</h2>'+body+
+      '<div class="foot"><button id="mCancel">取消</button><button id="mOk" class="primary">'+esc(okText||'确定')+'</button></div></div></div>';
+    $('mCancel').onclick = closeModal;
+    $('mOk').onclick = async function(){
+      var btn=$('mOk'); btn.disabled=true;
+      try { await onOk(); } catch(e){ toast(e.message, true); btn.disabled=false; }
+    };
+  }
+
+  function limitField(name, label, val){
+    return '<div class="field"><label>'+label+'（0 表示不限）</label>'+
+      '<div class="row"><input id="'+name+'" type="number" min="0" step="1" value="'+(val||0)+'">'+
+      '<select id="'+name+'Unit" style="max-width:80px"><option value="1">B/s</option><option value="1024">KB/s</option><option value="1048576" selected>MB/s</option></select></div></div>';
+  }
+  function readLimit(name){
+    var v=parseInt($(name).value,10)||0, m=parseInt($(name+'Unit').value,10)||1;
+    return v*m;
+  }
+
+  function statusCell(u){
+    var s=u.status||{};
+    if(s.syncState==='ERROR') return '<span class="tag err">同步异常</span>';
+    if(!u.enable) return '<span class="tag off">已禁用</span>';
+    return s.synced ? '<span class="tag ok">已同步</span>' : '<span class="tag off">未同步</span>';
+  }
+
+  async function load(){
+    if(!token){ toast('请先输入 Token', true); return; }
+    try{
+      var [list, stats] = await Promise.all([api('/api/v1/users'), api('/api/v1/stats')]);
+      var rows='';
+      (list.users||[]).forEach(function(u){
+        var t=u.traffic||{}, st=u.status||{};
+        rows += '<tr><td>'+esc(u.userName)+'</td><td>'+statusCell(u)+'</td>'+
+          '<td>'+esc(st.ipCurrent||0)+' / '+(u.ipLimit||0)+'</td>'+
+          '<td>'+fmtSpeed(st.uploadSpeed)+' / '+fmtSpeed(st.downloadSpeed)+'</td>'+
+          '<td>'+fmtBytes(t.cycleUpload+t.cycleDownload)+'</td>'+
+          '<td>'+fmtBytes(t.totalUpload+t.totalDownload)+'</td>'+
+          '<td>'+limitText(u.uploadSpeedLimit)+' / '+limitText(u.downloadSpeedLimit)+'</td>'+
+          '<td class="ops">'+
+          '<button data-act="edit" data-id="'+u.id+'">编辑</button>'+
+          '<button data-act="toggle" data-id="'+u.id+'">'+(u.enable?'禁用':'启用')+'</button>'+
+          '<button data-act="reset" data-id="'+u.id+'">重置流量</button>'+
+          '<button data-act="rotate" data-id="'+u.id+'">轮换密码</button>'+
+          '<button data-act="config" data-id="'+u.id+'">客户端</button>'+
+          '<button class="danger" data-act="del" data-id="'+u.id+'">删除</button>'+
+          '</td></tr>';
+      });
+      $('rows').innerHTML = rows || '<tr><td colspan="8" class="hint">暂无用户</td></tr>';
+      $('statUsers').textContent = stats.users!=null?stats.users:'0';
+      $('statOnline').textContent = stats.online!=null?stats.online:'0';
+      $('statTraffic').textContent = fmtBytes(stats.cycleTraffic);
+      $('statTime').textContent = new Date().toLocaleTimeString();
+    }catch(e){ toast(e.message, true); }
+  }
+
+  function findUser(id){
+    return window.__users ? window.__users.find(function(u){return u.id===id;}) : null;
+  }
+  // 缓存一份用于弹窗预填
+  async function cacheUsers(){
+    try{ var d=await api('/api/v1/users'); window.__users=d.users||[]; }catch(e){}
+  }
+
+  async function showAdd(){
+    await cacheUsers();
+    modal('新增用户',
+      '<div class="field"><label>用户名</label><input id="fName" placeholder="例如 alice"></div>'+
+      '<div class="field"><label>连接数限制（0 不限）</label><input id="fIP" type="number" min="0" value="0"></div>'+
+      limitField('fUp','上行限速')+limitField('fDown','下行限速')+
+      '<div class="field"><label><input id="fEnable" type="checkbox" checked style="width:auto"> 立即启用</label></div>',
+      async function(){
+        var body={userName:$('fName').value.trim(), enable:$('fEnable').checked,
+          ipLimit:parseInt($('fIP').value,10)||0,
+          uploadSpeedLimit:readLimit('fUp'), downloadSpeedLimit:readLimit('fDown')};
+        if(!body.userName) throw new Error('用户名不能为空');
+        var r=await api('/api/v1/users',{method:'POST',body:body});
+        closeModal();
+        modal('用户已创建',
+          '<p class="hint">密码只显示这一次，请立即复制并保存：</p><p><code id="newPwd">'+esc(r.password)+'</code></p>'+
+          '<button id="copyPwd">复制密码</button>',
+          function(){ closeModal(); load(); }, '完成');
+        $('copyPwd').onclick=function(){
+          navigator.clipboard.writeText(r.password).then(function(){toast('已复制');},function(){toast('复制失败，请手动选择',true);});
+        };
+      }, '创建');
+  }
+
+  async function showEdit(id){
+    await cacheUsers();
+    var u=findUser(id); if(!u) { toast('用户不存在', true); return; }
+    modal('编辑用户 · '+u.userName,
+      '<div class="field"><label>用户名</label><input id="fName" value="'+esc(u.userName)+'"></div>'+
+      '<div class="field"><label>连接数限制（0 不限）</label><input id="fIP" type="number" min="0" value="'+(u.ipLimit||0)+'"></div>'+
+      limitField('fUp','上行限速')+limitField('fDown','下行限速')+
+      '<div class="field"><label><input id="fEnable" type="checkbox" '+(u.enable?'checked':'')+' style="width:auto"> 启用</label></div>',
+      async function(){
+        // 预填值按字节展示，单位下拉设为 B/s，避免二次换算
+        await api('/api/v1/users/'+id,{method:'PATCH',body:{
+          userName:$('fName').value.trim(), enable:$('fEnable').checked,
+          ipLimit:parseInt($('fIP').value,10)||0,
+          uploadSpeedLimit:readLimit('fUp'), downloadSpeedLimit:readLimit('fDown')
+        }});
+        closeModal(); load(); toast('已保存');
+      }, '保存');
+    $('fUp').value=u.uploadSpeedLimit||0; $('fUpUnit').value='1';
+    $('fDown').value=u.downloadSpeedLimit||0; $('fDownUnit').value='1';
+  }
+
+  function showDelete(id){
+    var u=findUser(id); if(!u) return;
+    modal('删除用户 · '+u.userName,
+      '<p class="hint">删除后该用户立即失效，流量历史保留。请输入用户名确认：</p>'+
+      '<div class="field"><input id="fConfirm" placeholder="'+esc(u.userName)+'"></div>',
+      async function(){
+        if($('fConfirm').value.trim()!==u.userName) throw new Error('用户名不匹配');
+        await api('/api/v1/users/'+id,{method:'DELETE'});
+        closeModal(); load(); toast('已删除');
+      }, '确认删除');
+    $('mOk').className='danger';
+  }
+
+  function showReset(id){
+    modal('重置流量', '<p class="hint">将清零本周期流量与 trojan-go 内存计数，生命周期累计流量不变。</p>',
+      async function(){ await api('/api/v1/users/'+id+'/reset-traffic',{method:'POST'}); closeModal(); load(); toast('已重置'); }, '重置');
+  }
+
+  function showRotate(id){
+    modal('轮换密码', '<p class="hint">旧密码立即失效，新密码只显示一次，请提醒客户端更新。</p>',
+      async function(){
+        var r=await api('/api/v1/users/'+id+'/rotate-password',{method:'POST'});
+        closeModal();
+        modal('新密码', '<p><code>'+esc(r.password)+'</code></p>'+(r.warning?'<p class="hint">'+esc(r.warning)+'</p>':''),
+          function(){closeModal();load();},'完成');
+      }, '轮换');
+  }
+
+  async function showConfig(id){
+    try{
+      var r=await api('/api/v1/users/'+id+'/client-config');
+      modal('客户端配置', '<p class="hint">'+esc(r.note||'')+'</p><textarea id="cfg" readonly style="width:100%;height:120px">'+esc(r.url||r.password)+'</textarea>',
+        function(){closeModal();},'关闭');
+    }catch(e){ toast(e.message, true); }
+  }
+
+  $('saveToken').onclick=function(){
+    token=$('token').value.trim();
+    if(!token){ toast('Token 不能为空', true); return; }
+    sessionStorage.setItem('trojan_token',token); toast('Token 已保存到当前标签页'); load();
+  };
+  $('refresh').onclick=function(){ cacheUsers().then(load); };
+  $('add').onclick=showAdd;
+  $('reconcile').onclick=async function(){
+    try{ var r=await api('/api/v1/reconcile',{method:'POST'});
+      toast('对账完成：新增 '+r.added+'，删除 '+r.deleted+'，校准 '+r.modified+'，跳过 '+r.skipped); load();
+    }catch(e){ toast(e.message,true); }
+  };
+  $('rows').onclick=function(e){
+    var b=e.target.closest('button[data-act]'); if(!b) return;
+    var id=parseInt(b.getAttribute('data-id'),10), act=b.getAttribute('data-act');
+    if(act==='edit') showEdit(id);
+    else if(act==='toggle'){
+      var u=findUser(id); if(!u) return;
+      api('/api/v1/users/'+id,{method:'PATCH',body:{enable:!u.enable}})
+        .then(function(){ toast(u.enable?'已禁用':'已启用'); load(); })
+        .catch(function(e){ toast(e.message,true); });
+    }
+    else if(act==='del') showDelete(id);
+    else if(act==='reset') showReset(id);
+    else if(act==='rotate') showRotate(id);
+    else if(act==='config') showConfig(id);
+  };
+
+  if(token){ $('token').value=token; cacheUsers().then(load); }
+  setInterval(function(){ if(token && !modalOpen) cacheUsers().then(load); }, 10000);
+})();
+</script>
+</body>
+</html>
